@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Smart Dustbin | Waste Classification</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <main class="container">
+        <header class="topbar">
+            <div>
+                <p class="eyebrow">RASPBERRY PI 4 • EDGE AI</p>
+                <h1>Smart Dustbin</h1>
+                <p class="subtitle">Real-time waste classification dashboard</p>
+            </div>
+            <div class="status-pill"><span id="statusDot"></span><span id="statusText">Connecting...</span></div>
+        </header>
+
+        <section class="grid">
+            <div class="card camera-card">
+                <div class="card-head">
+                    <h2>Live Camera</h2>
+                    <span id="inferenceTime">-- ms</span>
+                </div>
+                <div class="camera-wrap">
+                    <img id="camera" src="{{ url_for('video_feed') }}" alt="Live waste camera feed">
+                </div>
+            </div>
+
+            <div class="card detection-card">
+                <div class="card-head">
+                    <h2>Current Detection</h2>
+                    <span class="badge" id="confidenceBadge">--</span>
+                </div>
+
+                <div class="current">
+                    <div class="current-label" id="currentLabel">Waiting...</div>
+                    <div class="confidence-track">
+                        <div class="confidence-bar" id="confidenceBar"></div>
+                    </div>
+                    <div class="confidence-row">
+                        <span>Confidence</span>
+                        <strong id="confidenceText">0%</strong>
+                    </div>
+                </div>
+
+                <div class="mini-stats">
+                    <div><span>Detections</span><strong id="total">0</strong></div>
+                    <div><span>Camera FPS</span><strong id="fps">--</strong></div>
+                    <div><span>Inference</span><strong id="inference">--</strong></div>
+                </div>
+
+                <button id="resetBtn" class="reset-btn">Reset Statistics</button>
+            </div>
+        </section>
+
+        <section class="card">
+            <div class="card-head">
+                <div>
+                    <h2>Waste Statistics</h2>
+                    <p class="muted">Accepted predictions above the confidence threshold</p>
+                </div>
+            </div>
+
+            <div id="statsGrid" class="stats-grid"></div>
+        </section>
+
+        <section class="card">
+            <div class="card-head">
+                <h2>System Information</h2>
+            </div>
+            <div class="system-grid">
+                <div><span>Model</span><strong id="modelName">--</strong></div>
+                <div><span>Input</span><strong id="inputShape">--</strong></div>
+                <div><span>Input type</span><strong id="inputDtype">--</strong></div>
+                <div><span>Input mode</span><strong id="inputMode">--</strong></div>
+                <div><span>Threshold</span><strong id="threshold">--</strong></div>
+            </div>
+        </section>
+
+        <footer>
+            Smart Dustbin • Raspberry Pi 4 • EfficientNetB0 TFLite
+        </footer>
+    </main>
+
+<script>
+const COLORS = {
+    "Reject and others": "reject",
+    "Wet Biodegradable": "wet",
+    "metal": "metal",
+    "paper and cardboard": "paper",
+    "plastic": "plastic"
+};
+
+function esc(value) {
+    const div = document.createElement("div");
+    div.textContent = value ?? "";
+    return div.innerHTML;
+}
+
+function renderStats(data) {
+    const grid = document.getElementById("statsGrid");
+    grid.innerHTML = "";
+
+    data.labels.forEach(label => {
+        const count = data.counts[label] || 0;
+        const pct = data.percentages[label] || 0;
+        const cls = COLORS[label] || "other";
+
+        grid.innerHTML += `
+            <div class="stat ${cls}">
+                <div class="stat-top">
+                    <span class="category-dot"></span>
+                    <span class="stat-label">${esc(label)}</span>
+                </div>
+                <div class="stat-count">${count}</div>
+                <div class="stat-percent">${pct}% of detections</div>
+                <div class="stat-track"><div style="width:${Math.min(pct,100)}%"></div></div>
+            </div>
+        `;
+    });
+
+    document.getElementById("total").textContent = data.total_detections;
+    document.getElementById("fps").textContent = data.camera_fps;
+    document.getElementById("inference").textContent = data.inference_ms + " ms";
+    document.getElementById("inferenceTime").textContent = data.inference_ms + " ms";
+
+    const current = data.current || {};
+    const confidence = Number(current.confidence || 0);
+    document.getElementById("currentLabel").textContent = current.label || "Waiting...";
+    document.getElementById("confidenceText").textContent = confidence.toFixed(1) + "%";
+    document.getElementById("confidenceBadge").textContent =
+        current.accepted ? "Accepted" : "Waiting";
+
+    document.getElementById("confidenceBar").style.width =
+        Math.min(confidence, 100) + "%";
+}
+
+async function updateStats() {
+    try {
+        const response = await fetch("/api/stats", {cache: "no-store"});
+        if (!response.ok) throw new Error("stats");
+        const data = await response.json();
+        renderStats(data);
+
+        document.getElementById("statusDot").classList.add("online");
+        document.getElementById("statusText").textContent = "System online";
+    } catch (err) {
+        document.getElementById("statusDot").classList.remove("online");
+        document.getElementById("statusText").textContent = "Disconnected";
+    }
+}
+
+async function updateStatus() {
+    try {
+        const response = await fetch("/api/status", {cache: "no-store"});
+        const data = await response.json();
+
+        document.getElementById("modelName").textContent = data.model;
+        document.getElementById("inputShape").textContent = data.input_shape.join(" × ");
+        document.getElementById("inputDtype").textContent = data.input_dtype;
+        document.getElementById("inputMode").textContent = data.input_mode;
+        document.getElementById("threshold").textContent =
+            (data.confidence_threshold * 100).toFixed(0) + "%";
+    } catch (err) {}
+}
+
+document.getElementById("resetBtn").addEventListener("click", async () => {
+    await fetch("/api/reset", {method: "POST"});
+    await updateStats();
+});
+
+updateStatus();
+updateStats();
+setInterval(updateStats, 1000);
+</script>
+</body>
+</html>
